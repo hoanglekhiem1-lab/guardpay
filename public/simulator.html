@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Connected Merchant Website Simulator — GuardPay</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <style>
+    .sim-wrap {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 28px 24px 56px;
+    }
+    .sim-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 24px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .preset-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    .preset-btn {
+      text-align: left;
+      padding: 12px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: var(--bg-elevated);
+      cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+    .preset-btn:hover {
+      border-color: var(--accent);
+      background: var(--bg-card-hover);
+    }
+    .preset-btn strong {
+      display: block;
+      font-size: 13.5px;
+      margin-bottom: 3px;
+    }
+    .preset-btn span {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .order-item {
+      background: var(--bg-elevated);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      margin-bottom: 12px;
+    }
+    .order-item.completed { border-color: rgba(16, 185, 129, 0.5); }
+    .order-item.cancelled { border-color: rgba(239, 68, 68, 0.5); }
+    .order-item.waiting   { border-color: rgba(245, 158, 11, 0.5); }
+  </style>
+</head>
+<body>
+  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
+  <div class="sim-wrap">
+    <header class="sim-header">
+      <div>
+        <div style="display:flex; align-items:center; gap:10px; margin-bottom:4px;">
+          <span class="badge badge-info">External Website Side</span>
+          <span id="streamBadge" class="badge badge-success">Callback Listener Live</span>
+        </div>
+        <h1 style="margin:0; font-size:24px; letter-spacing:-0.02em;">Connected Merchant Website Simulator</h1>
+        <p style="margin:4px 0 0; color:var(--text-muted);">
+          Simulate checkout, card-add, subscription, and login webhooks sent to GuardPay, then watch live signed order-status callbacks arrive in real time.
+        </p>
+      </div>
+      <a href="/" class="btn btn-primary">Open GuardPay Approval App &rarr;</a>
+    </header>
+
+    <div class="panel">
+      <div class="panel-header">
+        <div>
+          <h3>1-Click Website Event Scenarios</h3>
+          <p>Click any action below to send an HMAC-signed HTTP webhook to GuardPay (<code class="mono">POST /api/webhooks/events</code>).</p>
+        </div>
+      </div>
+
+      <div class="preset-grid">
+        <button class="preset-btn" data-preset="amazon_99" type="button">
+          <strong>Amazon Checkout ($99.99)</strong>
+          <span>event: purchase_pending</span>
+        </button>
+        <button class="preset-btn" data-preset="large_tx" type="button">
+          <strong>Apple Store ($1,250.00)</strong>
+          <span>event: large_transaction (Step-Up)</span>
+        </button>
+        <button class="preset-btn" data-preset="card_added" type="button">
+          <strong>Add New Amex Card</strong>
+          <span>event: card_added</span>
+        </button>
+        <button class="preset-btn" data-preset="subscription" type="button">
+          <strong>Start Figma Pro ($29.99/mo)</strong>
+          <span>event: subscription_started</span>
+        </button>
+        <button class="preset-btn" data-preset="new_device" type="button">
+          <strong>Login From New Device</strong>
+          <span>event: new_device_login</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="two-col">
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h3>Custom Webhook Payload</h3>
+            <p>Edit the JSON payload sent from this merchant website to GuardPay's Backend API.</p>
+          </div>
+        </div>
+
+        <form id="customForm">
+          <div class="form-group">
+            <label for="payloadEditor">JSON Webhook Body</label>
+            <textarea id="payloadEditor" class="textarea" style="min-height: 210px;">{
+  "event": "purchase_pending",
+  "userId": "12345",
+  "amount": 99.99,
+  "merchant": "Amazon",
+  "cardBrand": "Visa",
+  "cardLast4": "4242",
+  "description": "Amazon purchase: $99.99 — Approve this transaction?"
+}</textarea>
+          </div>
+          <button type="submit" class="btn btn-primary btn-block">Send Signed Webhook to GuardPay</button>
+        </form>
+
+        <div id="lastResponseWrap" class="hidden" style="margin-top: 16px;">
+          <div style="font-size:12px; font-weight:700; color:var(--text-muted); margin-bottom:6px;">GuardPay Backend Response:</div>
+          <div id="lastResponse" class="code-block"></div>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-header">
+          <div>
+            <h3>Live Website Order Status Board</h3>
+            <p>Updates automatically via <code class="mono">POST /api/merchant-sim/callback</code> when the user clicks Approve or Reject.</p>
+          </div>
+        </div>
+        <div id="ordersBoard"></div>
+      </section>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      const $ = (id) => document.getElementById(id);
+      let orders = [];
+
+      function esc(s) {
+        return String(s == null ? "" : s)
+          .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      }
+
+      function toast(msg, type) {
+        const el = document.createElement("div");
+        el.className = "toast " + (type || "success");
+        el.textContent = msg;
+        $("toastStack").appendChild(el);
+        setTimeout(() => el.remove(), 3800);
+      }
+
+      const PRESETS = {
+        amazon_99: {
+          event: "purchase_pending",
+          userId: "12345",
+          amount: 99.99,
+          merchant: "Amazon",
+          cardBrand: "Visa",
+          cardLast4: "4242",
+          description: "Amazon purchase: $99.99 — Approve this transaction?"
+        },
+        large_tx: {
+          event: "large_transaction",
+          userId: "12345",
+          amount: 1250.00,
+          merchant: "Apple Online Store",
+          cardBrand: "Mastercard",
+          cardLast4: "9104",
+          device: "Safari on iPadOS 18",
+          location: "Miami, US",
+          description: "iPad Pro 13-inch — High-value transaction requires approval"
+        },
+        card_added: {
+          event: "card_added",
+          userId: "12345",
+          amount: 0,
+          merchant: "Stripe Billing",
+          cardBrand: "Amex",
+          cardLast4: "8842",
+          description: "New Amex card ending in 8842 added to billing profile"
+        },
+        subscription: {
+          event: "subscription_started",
+          userId: "12345",
+          amount: 29.99,
+          merchant: "Figma Pro",
+          cardBrand: "Visa",
+          cardLast4: "4242",
+          description: "Recurring monthly Figma Pro subscription ($29.99/mo)"
+        },
+        new_device: {
+          event: "new_device_login",
+          userId: "12345",
+          amount: 0,
+          merchant: "Amazon Marketplace",
+          device: "Chrome on macOS · Tokyo, JP",
+          location: "Tokyo, JP",
+          description: "Login from unrecognized device in Tokyo, JP"
+        }
+      };
+
+      async function sendWebhook(payload) {
+        try {
+          const res = await fetch("/api/merchant-sim/trigger", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+          });
+          const data = await res.json();
+          $("lastResponseWrap").classList.remove("hidden");
+          $("lastResponse").textContent = JSON.stringify(data, null, 2);
+          if (!res.ok) throw new Error(data.error || "Webhook failed");
+          toast("Webhook sent! Now approve or reject in the GuardPay tab.", "success");
+          await loadOrders();
+        } catch (err) {
+          toast(err.message, "error");
+        }
+      }
+
+      function renderOrders() {
+        const wrap = $("ordersBoard");
+        if (!orders.length) {
+          wrap.innerHTML = '<div class="empty-state"><h4>No merchant orders yet</h4><p>Trigger an event on the left to see real-time callback updates.</p></div>';
+          return;
+        }
+        wrap.innerHTML = orders.map((o) => {
+          const st = o.WebsiteStatus || "awaiting_approval";
+          const isWait = st === "awaiting_approval";
+          const isOk = ["completed", "card_verified", "subscription_active", "session_trusted", "change_applied"].includes(st);
+          const cls = isWait ? "waiting" : (isOk ? "completed" : "cancelled");
+          const badgeCls = isWait ? "badge-warning" : (isOk ? "badge-success" : "badge-danger");
+          const label = isWait ? "Awaiting User Approval…" : (isOk ? "✓ " + st.replace(/_/g, " ") : "✕ " + st.replace(/_/g, " "));
+          let cbPretty = "";
+          if (o.CallbackPayloadJson) {
+            try { cbPretty = JSON.stringify(JSON.parse(o.CallbackPayloadJson), null, 2); }
+            catch (_) { cbPretty = o.CallbackPayloadJson; }
+          }
+          return (
+            '<div class="order-item ' + cls + '">' +
+              '<div style="display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:6px;">' +
+                '<div><strong>' + esc(o.Merchant) + '</strong> <code class="mono" style="font-size:11.5px; color:var(--text-dim);">' + esc(o.OrderId) + '</code></div>' +
+                '<span class="badge ' + badgeCls + '">' + esc(label) + '</span>' +
+              '</div>' +
+              '<div style="font-size:12.5px; color:var(--text-muted); margin-bottom:8px;">' +
+                esc(o.Description) + (o.Amount > 0 ? ' — <strong>$' + Number(o.Amount).toFixed(2) + '</strong>' : '') +
+              '</div>' +
+              (cbPretty
+                ? '<details><summary style="cursor:pointer; font-size:12px; color:var(--accent);">Signed Callback Received (' + (o.SignatureValid ? 'HMAC-SHA256 Valid ✓' : 'Logged') + ')</summary><div class="code-block" style="margin-top:8px;">' + esc(cbPretty) + '</div></details>'
+                : '<div style="font-size:11.5px; color:var(--warning);">Waiting for callback at /api/merchant-sim/callback…</div>') +
+            '</div>'
+          );
+        }).join("");
+      }
+
+      async function loadOrders() {
+        const res = await fetch("/api/merchant-sim/orders");
+        const data = await res.json();
+        orders = data.orders || [];
+        renderOrders();
+      }
+
+      function upsertOrder(o) {
+        const idx = orders.findIndex((x) => x.OrderId === o.OrderId || x.PurchaseId === o.PurchaseId);
+        if (idx >= 0) orders[idx] = o;
+        else orders.unshift(o);
+        renderOrders();
+      }
+
+      document.querySelectorAll("[data-preset]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const p = PRESETS[btn.getAttribute("data-preset")];
+          $("payloadEditor").value = JSON.stringify(p, null, 2);
+          sendWebhook(p);
+        });
+      });
+
+      $("customForm").addEventListener("submit", (e) => {
+        e.preventDefault();
+        try {
+          const parsed = JSON.parse($("payloadEditor").value);
+          sendWebhook(parsed);
+        } catch (err) {
+          toast("Invalid JSON: " + err.message, "error");
+        }
+      });
+
+      loadOrders();
+      const sse = new EventSource("/api/merchant-sim/stream");
+      sse.addEventListener("order_created", (e) => upsertOrder(JSON.parse(e.data)));
+      sse.addEventListener("order_updated", (e) => {
+        const o = JSON.parse(e.data);
+        upsertOrder(o);
+        toast("Callback received! " + o.Merchant + " status → " + o.WebsiteStatus, "success");
+      });
+      sse.onerror = () => {
+        $("streamBadge").textContent = "Reconnecting…";
+        $("streamBadge").className = "badge badge-warning";
+      };
+      sse.addEventListener("connected", () => {
+        $("streamBadge").textContent = "Callback Listener Live";
+        $("streamBadge").className = "badge badge-success";
+      });
+    })();
+  </script>
+</body>
+</html>

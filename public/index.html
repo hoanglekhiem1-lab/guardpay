@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GuardPay — Real-Time Purchase Approval &amp; Security Alerts</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Live Push Notification Popup Stack -->
+  <div id="pushStack" class="push-stack" aria-live="assertive" aria-atomic="true"></div>
+
+  <!-- Toast Feedback Stack -->
+  <div id="toastStack" class="toast-stack" aria-live="polite"></div>
+
+  <!-- ==================== AUTH SCREEN ==================== -->
+  <div id="authScreen" class="auth-shell">
+    <section class="auth-hero">
+      <div class="brand-lockup">
+        <div class="brand-icon" aria-hidden="true">GP</div>
+        <div>
+          <div class="brand-name">GuardPay</div>
+          <div class="brand-sub">Purchase Approval &amp; Account Protection</div>
+        </div>
+      </div>
+
+      <div class="auth-hero-copy">
+        <h1>Approve every purchase before the charge clears.</h1>
+        <p>
+          Connect your shopping and billing websites via signed webhooks. Receive instant push notifications
+          for purchases, new cards, subscriptions, large transactions, and unrecognized logins—then approve or
+          block in one tap.
+        </p>
+
+        <div class="arch-flow" aria-label="Architecture Flow">
+          <div class="arch-step">
+            <div class="arch-step-num">Step 1 · Webhook</div>
+            <div class="arch-step-title">Website Sends Event</div>
+            <div class="arch-step-desc">Signed POST webhook on checkout, card add, or new login.</div>
+          </div>
+          <div class="arch-step">
+            <div class="arch-step-num">Step 2 · Push Alert</div>
+            <div class="arch-step-title">Approve or Reject</div>
+            <div class="arch-step-desc">Instant push alert with 2FA &amp; biometric step-up protection.</div>
+          </div>
+          <div class="arch-step">
+            <div class="arch-step-num">Step 3 · Callback</div>
+            <div class="arch-step-title">Order Updated</div>
+            <div class="arch-step-desc">Signed decision updates website order status &amp; audit chain.</div>
+          </div>
+        </div>
+
+        <div class="security-pills">
+          <span class="badge badge-success">HS256 JWT Auth</span>
+          <span class="badge badge-info">RFC 6238 TOTP 2FA</span>
+          <span class="badge badge-purple">HMAC-SHA256 Signing</span>
+          <span class="badge badge-warning">Tamper-Evident Audit Log</span>
+        </div>
+      </div>
+
+      <div style="font-size: 12px; color: var(--text-dim);">
+        Want to test the external merchant checkout side?
+        <a href="/simulator.html" target="_blank" rel="noopener">Open Standalone Merchant Website Simulator &rarr;</a>
+      </div>
+    </section>
+
+    <section class="auth-panel">
+      <div class="auth-card">
+        <div class="auth-tabs" role="tablist">
+          <button id="tabLoginBtn" class="auth-tab active" role="tab" aria-selected="true" type="button">Sign In</button>
+          <button id="tabRegisterBtn" class="auth-tab" role="tab" aria-selected="false" type="button">Create Account</button>
+        </div>
+
+        <div id="authAlert" class="alert-inline error hidden" role="alert"></div>
+
+        <!-- Login Form -->
+        <form id="loginForm">
+          <div class="form-group">
+            <label for="loginEmail">Email Address</label>
+            <input id="loginEmail" class="input" type="email" autocomplete="email" required placeholder="demo@guardpay.app" />
+          </div>
+          <div class="form-group">
+            <label for="loginPassword">Password</label>
+            <input id="loginPassword" class="input" type="password" autocomplete="current-password" required placeholder="Enter your password" />
+          </div>
+          <div id="login2faGroup" class="form-group hidden">
+            <label for="loginTotp">2FA Authenticator Code (6 digits)</label>
+            <input id="loginTotp" class="input mono" type="text" inputmode="numeric" maxlength="6" placeholder="123456" />
+          </div>
+          <button type="submit" class="btn btn-primary btn-lg btn-block">Sign In to GuardPay</button>
+        </form>
+
+        <!-- Register Form -->
+        <form id="registerForm" class="hidden">
+          <div class="form-group">
+            <label for="regName">Full Name</label>
+            <input id="regName" class="input" type="text" autocomplete="name" required placeholder="Jordan Lee" />
+          </div>
+          <div class="form-group">
+            <label for="regEmail">Email Address</label>
+            <input id="regEmail" class="input" type="email" autocomplete="email" required placeholder="jordan@example.com" />
+          </div>
+          <div class="form-group">
+            <label for="regPassword">Password (min 6 chars)</label>
+            <input id="regPassword" class="input" type="password" autocomplete="new-password" minlength="6" required placeholder="Create a strong password" />
+          </div>
+          <button type="submit" class="btn btn-primary btn-lg btn-block">Create Protected Account</button>
+        </form>
+
+        <div class="auth-divider">OR TRY INSTANT DEMO</div>
+
+        <div class="demo-box">
+          <p>
+            Jump straight into the pre-configured account (<strong>Alex Rivera</strong>, User ID
+            <code class="mono">12345</code>) with Amazon, Apple, and Figma connected plus a live
+            <strong>$99.99 Amazon</strong> approval waiting.
+          </p>
+          <button id="demoLoginBtn" type="button" class="btn btn-secondary btn-block">
+            Launch Demo Account (ID: 12345)
+          </button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ==================== MAIN APP SHELL ==================== -->
+  <div id="appShell" class="app-shell hidden">
+    <aside class="sidebar" aria-label="Primary Navigation">
+      <div class="sidebar-brand">
+        <div class="brand-lockup">
+          <div class="brand-icon" aria-hidden="true">GP</div>
+          <div>
+            <div class="brand-name">GuardPay</div>
+            <div class="brand-sub">Approval Shield</div>
+          </div>
+        </div>
+        <div id="ssePill" class="sse-pill">
+          <span class="sse-dot"></span>
+          <span id="sseStatusText">Live Push Active</span>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button class="nav-item active" data-view="approvals" type="button">
+          <span class="nav-item-left">
+            <span>Approvals &amp; Alerts</span>
+          </span>
+          <span id="navPendingBadge" class="nav-count hidden">0</span>
+        </button>
+        <button class="nav-item" data-view="history" type="button">
+          <span class="nav-item-left"><span>Transaction History</span></span>
+        </button>
+        <button class="nav-item" data-view="sites" type="button">
+          <span class="nav-item-left"><span>Connected Websites</span></span>
+        </button>
+        <button class="nav-item" data-view="cards" type="button">
+          <span class="nav-item-left"><span>Payment Cards</span></span>
+        </button>
+        <button class="nav-item" data-view="security" type="button">
+          <span class="nav-item-left"><span>Security &amp; Audit Logs</span></span>
+        </button>
+        <button class="nav-item" data-view="simulator" type="button">
+          <span class="nav-item-left"><span>Merchant Simulator</span></span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <button id="pushPermBtn" type="button" class="btn btn-secondary btn-sm btn-block">
+          Enable Browser Push
+        </button>
+        <div class="user-chip">
+          <div id="userAvatar" class="user-avatar">AR</div>
+          <div class="user-meta">
+            <div id="userNameDisplay" class="user-meta-name">Alex Rivera</div>
+            <div id="userIdDisplay" class="user-meta-id mono">ID: 12345</div>
+          </div>
+        </div>
+        <button id="logoutBtn" type="button" class="btn btn-ghost btn-sm btn-block">Sign Out</button>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar">
+        <div class="topbar-title">
+          <h2 id="pageTitle">Approvals &amp; Security Alerts</h2>
+        </div>
+        <div class="topbar-actions">
+          <a href="/simulator.html" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">
+            Open Merchant Site (New Tab) &nearr;
+          </a>
+          <button id="refreshBtn" type="button" class="btn btn-ghost btn-sm">Refresh</button>
+        </div>
+      </header>
+
+      <main class="content">
+        <!-- ========== VIEW: APPROVALS & OVERVIEW ========== -->
+        <section id="view-approvals" class="view-section">
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div class="kpi-label">Pending Approvals</div>
+              <div id="kpiPending" class="kpi-value" style="color: var(--warning);">0</div>
+              <div class="kpi-sub">Awaiting your decision</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Approved Volume</div>
+              <div id="kpiApprovedVol" class="kpi-value" style="color: var(--primary);">$0.00</div>
+              <div id="kpiApprovedCount" class="kpi-sub">0 authorized transactions</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Blocked / Protected</div>
+              <div id="kpiBlockedVol" class="kpi-value" style="color: var(--danger);">$0.00</div>
+              <div id="kpiRejectedCount" class="kpi-sub">0 rejected requests</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">Audit Chain Integrity</div>
+              <div id="kpiAuditStatus" class="kpi-value" style="font-size: 20px; color: var(--primary);">Verified</div>
+              <div id="kpiAuditCount" class="kpi-sub">0 signed log entries</div>
+            </div>
+          </div>
+
+          <div class="trigger-strip">
+            <div class="trigger-strip-label">Simulate Incoming Website Webhook:</div>
+            <div class="trigger-buttons">
+              <button class="btn btn-secondary btn-sm" data-quick-event="amazon_99" type="button">Amazon $99.99 Purchase</button>
+              <button class="btn btn-secondary btn-sm" data-quick-event="large_tx" type="button">Large Tx $1,250</button>
+              <button class="btn btn-secondary btn-sm" data-quick-event="card_added" type="button">New Card Added</button>
+              <button class="btn btn-secondary btn-sm" data-quick-event="subscription" type="button">Subscription $29.99/mo</button>
+              <button class="btn btn-secondary btn-sm" data-quick-event="new_device" type="button">New Device Login</button>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h3>Action Required</h3>
+                <p>Review incoming webhook events from your connected websites. Decisions are cryptographically signed and sent back immediately.</p>
+              </div>
+              <span id="pendingSummaryPill" class="badge badge-warning">0 Pending</span>
+            </div>
+            <div id="pendingQueue" class="approval-grid"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h3>Recent Activity</h3>
+                <p>Latest resolved approvals, rejections, and merchant callback confirmations.</p>
+              </div>
+              <button id="goHistoryBtn" type="button" class="btn btn-ghost btn-sm">View All History &rarr;</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Event</th>
+                    <th>Merchant</th>
+                    <th>Amount</th>
+                    <th>Status</th>
+                    <th>Callback</th>
+                    <th>Time</th>
+                  </tr>
+                </thead>
+                <tbody id="recentActivityBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========== VIEW: TRANSACTION HISTORY ========== -->
+        <section id="view-history" class="view-section hidden">
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h3>Complete Transaction &amp; Security History</h3>
+                <p>Every purchase, card event, subscription, and login alert processed by GuardPay.</p>
+              </div>
+              <button id="exportCsvBtn" type="button" class="btn btn-secondary btn-sm">Export CSV</button>
+            </div>
+
+            <div class="filter-bar">
+              <input id="historySearch" class="input" type="search" placeholder="Search merchant, ID, or description..." aria-label="Search transactions" />
+              <select id="historyStatusFilter" class="select" aria-label="Filter by status">
+                <option value="all">All Statuses</option>
+                <option value="pending">Pending</option>
+                <option value="approved">Approved</option>
+                <option value="rejected">Rejected</option>
+              </select>
+              <select id="historyEventFilter" class="select" aria-label="Filter by event type">
+                <option value="all">All Event Types</option>
+                <option value="purchase_pending">Purchase Approval</option>
+                <option value="large_transaction">Large Transaction</option>
+                <option value="card_added">New Card Added</option>
+                <option value="subscription_started">Subscription Started</option>
+                <option value="new_device_login">New Device Login</option>
+                <option value="account_change">Account Change</option>
+              </select>
+            </div>
+
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID / Time</th>
+                    <th>Event Type</th>
+                    <th>Merchant &amp; Details</th>
+                    <th>Amount</th>
+                    <th>Risk</th>
+                    <th>Status</th>
+                    <th>Website Callback</th>
+                    <th>Receipt</th>
+                  </tr>
+                </thead>
+                <tbody id="historyTableBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========== VIEW: CONNECTED WEBSITES ========== -->
+        <section id="view-sites" class="view-section hidden">
+          <div class="two-col">
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>Connect a New Website Account</h3>
+                  <p>Generate a dedicated API key and HMAC-SHA256 webhook signing secret for a storefront or billing portal.</p>
+                </div>
+              </div>
+              <form id="connectSiteForm">
+                <div class="form-group">
+                  <label for="siteName">Website / Merchant Name</label>
+                  <input id="siteName" class="input" type="text" required placeholder="e.g., Shopify Store or Netflix" />
+                </div>
+                <div class="form-group">
+                  <label for="siteDomain">Website Domain</label>
+                  <input id="siteDomain" class="input" type="text" required placeholder="e.g., store.example.com" />
+                </div>
+                <div class="form-group">
+                  <label for="siteCallback">Order Status Callback URL</label>
+                  <input id="siteCallback" class="input mono" type="url" placeholder="http://127.0.0.1:8080/api/merchant-sim/callback" />
+                </div>
+                <button type="submit" class="btn btn-primary btn-block">Generate Keys &amp; Connect Website</button>
+              </form>
+
+              <div style="margin-top: 22px;">
+                <h4 style="margin: 0 0 8px; font-size: 13.5px;">Webhook API Integration Example</h4>
+                <div id="webhookCurlExample" class="code-block"></div>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>Connected Websites</h3>
+                  <p>Active webhook integrations sending purchase &amp; security events to your GuardPay account.</p>
+                </div>
+              </div>
+              <div id="sitesList"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========== VIEW: PAYMENT CARDS ========== -->
+        <section id="view-cards" class="view-section hidden">
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h3>Monitored Payment Cards</h3>
+                <p>Cards detected across your connected websites. Freeze any card immediately if you spot unauthorized activity.</p>
+              </div>
+              <button class="btn btn-secondary btn-sm" data-quick-event="card_added" type="button">+ Simulate New Card Webhook</button>
+            </div>
+            <div id="cardsGrid" class="cards-grid"></div>
+          </div>
+        </section>
+
+        <!-- ========== VIEW: SECURITY & AUDIT LOGS ========== -->
+        <section id="view-security" class="view-section hidden">
+          <div class="two-col">
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>Two-Factor Authentication (TOTP 2FA)</h3>
+                  <p>RFC 6238 time-based 6-digit codes protect logins and high-value purchase approvals.</p>
+                </div>
+                <span id="twoFaBadge" class="badge badge-neutral">Disabled</span>
+              </div>
+
+              <div id="twoFaSetupArea">
+                <p style="color: var(--text-muted); font-size: 13px; margin-top: 0;">
+                  Enable TOTP 2FA to require a 6-digit authenticator code whenever you sign in or approve high-risk transactions.
+                </p>
+                <button id="setup2faBtn" type="button" class="btn btn-primary">Configure 2FA Authenticator</button>
+              </div>
+
+              <div id="twoFaActivePanel" class="hidden">
+                <div class="secret-row">
+                  <span style="color: var(--text-dim);">Secret:</span>
+                  <code id="totpSecretDisplay"></code>
+                </div>
+                <div class="totp-helper-box">
+                  <div>
+                    <div style="font-size: 11px; color: var(--text-muted); font-weight: 600;">BUILT-IN TEST AUTHENTICATOR</div>
+                    <div id="liveTotpCode" class="totp-digits">------</div>
+                  </div>
+                  <div style="text-align: right;">
+                    <div style="font-size: 11px; color: var(--text-dim);">Refreshes in</div>
+                    <div id="liveTotpTimer" class="mono" style="font-size: 16px; font-weight: 700;">30s</div>
+                  </div>
+                </div>
+                <div id="twoFaVerifyFormWrap">
+                  <div class="form-group">
+                    <label for="verify2faInput">Enter 6-digit code to activate 2FA</label>
+                    <div style="display: flex; gap: 8px;">
+                      <input id="verify2faInput" class="input mono" maxlength="6" inputmode="numeric" placeholder="Enter code above" />
+                      <button id="verify2faBtn" type="button" class="btn btn-primary">Verify &amp; Enable</button>
+                    </div>
+                  </div>
+                </div>
+                <button id="disable2faBtn" type="button" class="btn btn-danger-outline btn-sm hidden">Disable 2FA</button>
+              </div>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>Risk Policy &amp; Biometric Approval</h3>
+                  <p>Configure automatic large-transaction detection and step-up approval rules.</p>
+                </div>
+              </div>
+              <form id="securitySettingsForm">
+                <div class="form-group">
+                  <label for="largeTxThreshold">Large Transaction Alert Threshold (USD)</label>
+                  <input id="largeTxThreshold" class="input tabular" type="number" min="10" step="10" value="250" />
+                </div>
+                <div class="form-group">
+                  <label style="display: flex; align-items: center; gap: 10px; cursor: pointer; color: var(--text);">
+                    <input id="biometricToggle" type="checkbox" checked style="width: 16px; height: 16px;" />
+                    <span>Require Biometric / Passkey Confirmation on High-Risk Approvals</span>
+                  </label>
+                </div>
+                <button type="submit" class="btn btn-primary">Save Security Policy</button>
+              </form>
+            </div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <div>
+                <h3>Tamper-Evident Audit Logs (<code class="mono">ApprovalLogs</code>)</h3>
+                <p>Every approval, rejection, and card freeze is HMAC-SHA256 signed and SHA-256 hash-chained.</p>
+              </div>
+              <div style="display: flex; align-items: center; gap: 10px;">
+                <span id="chainIntegrityBadge" class="badge badge-success">Chain Verified</span>
+                <button id="verifyChainBtn" type="button" class="btn btn-secondary btn-sm">Verify Hash Chain</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Timestamp</th>
+                    <th>Action</th>
+                    <th>Target / Merchant</th>
+                    <th>Verification</th>
+                    <th>HMAC Signature</th>
+                    <th>Chain Hash</th>
+                  </tr>
+                </thead>
+                <tbody id="auditLogsBody"></tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========== VIEW: BUILT-IN MERCHANT SIMULATOR ========== -->
+        <section id="view-simulator" class="view-section hidden">
+          <div class="two-col">
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>Send Signed Webhook from Merchant Website</h3>
+                  <p>Acts as an external e-commerce website posting to <code class="mono">POST /api/webhooks/events</code>.</p>
+                </div>
+              </div>
+              <form id="simWebhookForm">
+                <div class="form-group">
+                  <label for="simEventType">Event Type</label>
+                  <select id="simEventType" class="select">
+                    <option value="purchase_pending">purchase_pending — User Approval Required</option>
+                    <option value="large_transaction">large_transaction — Large Transaction Detected</option>
+                    <option value="card_added">card_added — New Payment Card Added</option>
+                    <option value="subscription_started">subscription_started — Subscription Started</option>
+                    <option value="new_device_login">new_device_login — Login from New Device</option>
+                    <option value="account_change">account_change — Account Security Change</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label for="simMerchant">Merchant / Website</label>
+                  <input id="simMerchant" class="input" type="text" value="Amazon" required />
+                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                  <div class="form-group">
+                    <label for="simAmount">Amount (USD)</label>
+                    <input id="simAmount" class="input tabular" type="number" step="0.01" min="0" value="99.99" />
+                  </div>
+                  <div class="form-group">
+                    <label for="simCardLast4">Card Last 4</label>
+                    <input id="simCardLast4" class="input mono" type="text" maxlength="4" value="4242" />
+                  </div>
+                </div>
+                <div class="form-group">
+                  <label for="simDescription">Order / Event Description</label>
+                  <input id="simDescription" class="input" type="text" value="Sony WH-1000XM5 Headphones Checkout" />
+                </div>
+                <button type="submit" class="btn btn-primary btn-block">Dispatch Signed Webhook Event</button>
+              </form>
+            </div>
+
+            <div class="panel">
+              <div class="panel-header">
+                <div>
+                  <h3>Live Merchant Website Order Status</h3>
+                  <p>Watches real HTTP callbacks sent from GuardPay back to <code class="mono">/api/merchant-sim/callback</code>.</p>
+                </div>
+                <a href="/simulator.html" target="_blank" rel="noopener" class="btn btn-secondary btn-sm">Pop Out Simulator &nearr;</a>
+              </div>
+              <div id="merchantOrdersList"></div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <!-- ==================== STEP-UP VERIFICATION MODAL ==================== -->
+  <div id="stepUpModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="stepUpTitle">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3 id="stepUpTitle">Step-Up Security Verification</h3>
+        <button id="closeStepUpBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Close">✕</button>
+      </div>
+      <p id="stepUpDesc" style="color: var(--text-muted); margin-top: 0;"></p>
+
+      <div id="stepUpSummary" class="secret-row" style="margin-bottom: 14px; font-family: var(--font-sans);"></div>
+
+      <div id="stepUpTotpBox" class="hidden">
+        <div class="totp-helper-box">
+          <div>
+            <div style="font-size: 11px; color: var(--text-muted); font-weight: 600;">LIVE TEST AUTHENTICATOR CODE</div>
+            <div id="modalTotpHelper" class="totp-digits">------</div>
+          </div>
+          <span class="badge badge-info">RFC 6238</span>
+        </div>
+        <div class="form-group">
+          <label for="stepUpTotpInput">Enter 6-Digit 2FA Code to Sign &amp; Approve</label>
+          <input id="stepUpTotpInput" class="input mono" maxlength="6" inputmode="numeric" placeholder="000000" />
+        </div>
+      </div>
+
+      <div id="stepUpBiometricBox" class="hidden">
+        <div style="padding: 16px; border: 1px solid rgba(16, 185, 129, 0.35); background: rgba(16, 185, 129, 0.08); border-radius: 10px; margin-bottom: 14px;">
+          <div style="font-weight: 700; margin-bottom: 4px;">Biometric / Passkey Transaction Signing</div>
+          <div style="font-size: 12.5px; color: var(--text-muted);">
+            Confirm your identity to generate an HMAC-SHA256 transaction signature for this high-value request.
+          </div>
+        </div>
+      </div>
+
+      <div id="stepUpError" class="alert-inline error hidden"></div>
+
+      <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 16px;">
+        <button id="cancelStepUpBtn" type="button" class="btn btn-secondary">Cancel</button>
+        <button id="confirmStepUpBtn" type="button" class="btn btn-primary">Verify &amp; Sign Approval</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== RECEIPT / DETAILS MODAL ==================== -->
+  <div id="receiptModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="receiptTitle">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3 id="receiptTitle">Cryptographic Transaction Receipt</h3>
+        <button id="closeReceiptBtn" type="button" class="btn btn-ghost btn-sm" aria-label="Close">✕</button>
+      </div>
+      <div id="receiptBody"></div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>
